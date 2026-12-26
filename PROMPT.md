@@ -1,32 +1,32 @@
-# متن آماده برای دادن به Muse بقیه
+# Ready-to-paste prompts for other people's Muse
 
-## خروجی گرفتن
+## Export
 
-فایل muse_backup.py رو به Muse خودت بده و این متن رو بفرست:
+Give `muse_backup.py` to your Muse and send this:
 
-«این ابزار بکاپ حافظه‌ست. اجراش کن و از حافظه و قانون‌هات خروجی بگیر:
-python3 muse_backup.py export
-بعد فایل زیپ خروجی رو بهم تحویل بده و بگو چند فایل داخلشه و اسکن رازش تمیز بود یا نه.»
+"This is a memory backup tool. Run it to export your memory and rules,
+using the Python launcher for your operating system
+(`py` on Windows, `python3` on macOS/Linux, `python` on
+Android/Termux):
 
-## وارد کردن
+    muse_backup.py export
 
-فایل muse_backup.py و زیپ بکاپ رو به Muse مقصد بده و این متن رو بفرست:
+Then hand me the output zip and tell me how many files are inside and
+whether the secret scan was clean."
 
-«این زیپ بکاپ حافظه‌ی Muse قبلیمه. اول با
-python3 muse_backup.py verify <zip>
-سلامتش رو چک کن، بعد با
-python3 muse_backup.py import <zip>
-واردش کن. قبل بازنویسی از فایل‌های فعلی کپی پشتیبان بگیر و بعدش بگو چی وارد شد.»
+## Import
 
----
+Give `muse_backup.py` and the backup zip to the destination Muse and
+send this:
 
-# Ready-to-paste prompts (English)
+"This zip is my previous Muse's memory backup. First verify it with
 
-Export: "This is a memory backup tool. Run
-`python3 muse_backup.py export`, hand me the zip, and tell me how many
-files are inside and whether the secret scan was clean."
+    muse_backup.py verify <zip>
 
-Import: "This zip is my previous Muse's memory backup. Verify it with
-`python3 muse_backup.py verify <zip>`, then restore it with
-`python3 muse_backup.py import <zip>`, backing up current files first,
-and tell me what was imported."
+then restore it with
+
+    muse_backup.py import <zip>
+
+using the Python launcher for your operating system (`py` on Windows,
+`python3` on macOS/Linux, `python` on Android/Termux). Back up the
+current files before overwriting, and tell me what was imported."

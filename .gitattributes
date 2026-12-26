@@ -1,0 +1,7 @@
+# Keep line endings correct on every OS, whatever git autocrlf says.
+# A CRLF shebang breaks run.sh / muse_backup.py on Linux, macOS, Android.
+*.py text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.bat text eol=crlf

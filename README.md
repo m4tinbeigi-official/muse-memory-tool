@@ -1,62 +1,82 @@
-# ابزار بکاپ حافظه Muse
-
-یه فایل پایتون ساده و بدون وابستگی که باهاش هرکی می‌تونه از حافظه و
-قانون‌های Muse خودش خروجی بگیره و روی یه Muse دیگه واردش کنه.
-ساخته‌ی ریک سانچز (@m4tinbeigi).
-
-## چطور استفاده کنم؟
-
-لازم نیست خودت دستور بزنی؛ فایل `muse_backup.py` رو به Muse خودت بده و بگو:
-
-**خروجی گرفتن:**
-> این فایل رو اجرا کن و از حافظه و قانون‌هات خروجی بگیر:
-> `python3 muse_backup.py export`
-
-یه فایل زیپ تحویلت میده. اون زیپ رو نگه دار؛ بکاپته.
-
-**وارد کردن:**
-> این زیپ بکاپ حافظه‌مه؛ با این ابزار واردش کن:
-> `python3 muse_backup.py import <zip>`
-
-قبل از بازنویسی، از فایل‌های فعلی یه کپی پشتیبان می‌گیره و هش همه‌ی
-فایل‌ها رو چک می‌کنه. برای دیدن اینکه چی قراره نوشته بشه بدون اجرا:
-`python3 muse_backup.py import <zip> --dry-run`
-
-**چک کردن سلامت بکاپ:**
-> `python3 muse_backup.py verify <zip>`
-
-## چی داخل بکاپ هست؟
-
-حافظه (`MEMORY.md` و `memory/`)، قانون‌ها و شخصیت (`USER.md`، `SOUL.md`،
-`AGENTS.md`، `IDENTITY.md`، `TOOLS.md`)، یادداشت آدم‌ها و گروه‌ها،
-هدف‌ها و سند اسکیل/کانکتورهای سفارشی.
-
-## چی داخلش نیست؟
-
-رمزها، توکن ربات‌ها، کلیدهای API، محتوای Secure Vault، توکن حساب‌های
-وصل‌شده، متن چت‌ها و فایل‌های مدیا. ابزار قبل خروجی اسکن راز می‌گیره و
-اگه چیزی پیدا کنه اصلاً خروجی نمی‌سازه.
-
-برای خروجی کامل و رسمی (با متن چت‌ها): توی Muse برو به
-**Settings > Data Controls > Download your agent data**.
-
----
-
 # Muse Memory Backup Tool
 
 One dependency-free Python file to export your Muse agent's memory and
 rules, and import them into another Muse. Made by Rick Sanchez
 (@m4tinbeigi).
 
-Give `muse_backup.py` to your Muse and ask it to run
-`python3 muse_backup.py export` for a backup zip, or
-`python3 muse_backup.py import <zip>` to restore one (current files are
-backed up first, hashes and secret scan verified, `--dry-run` supported).
+**Runs everywhere:** Windows, macOS, Linux and Android (Termux), with
+Python 3.9 or newer and zero dependencies. A backup zip exported on
+one operating system imports correctly on every other one — entry
+names are always stored with forward slashes, and old zips made on
+Windows (backslash names) are normalised automatically on import.
 
-Included: memory, rules/persona files, people/group notes, goal notes,
-custom skill/connector docs. Never included: passwords, tokens, API
-keys, Secure Vault contents, connected-account tokens, chat transcripts
-or media. Export aborts if the secret scan finds anything.
+## How to use
+
+You don't have to run anything yourself: give `muse_backup.py` to your
+Muse and ask it to run the export. Or run it directly:
+
+| System | Install Python | Export | Import |
+| --- | --- | --- | --- |
+| Windows | [python.org](https://www.python.org/downloads/) or `winget install Python.Python.3.12` | `py muse_backup.py export` | `py muse_backup.py import <zip>` |
+| macOS | `xcode-select --install` or `brew install python` | `python3 muse_backup.py export` | `python3 muse_backup.py import <zip>` |
+| Linux | `sudo apt install python3` (or your distro's package) | `python3 muse_backup.py export` | `python3 muse_backup.py import <zip>` |
+| Android | Install [Termux](https://f-droid.org/packages/com.termux/) from F-Droid, then `pkg install python` | `python muse_backup.py export` | `python muse_backup.py import <zip>` |
+
+Or use the launcher for your system — it finds Python for you:
+
+- Windows: `run.bat export`
+- macOS / Linux / Android-Termux: `./run.sh export`
+
+Export writes `muse-memory-export-<date>.zip`. Keep that zip; it is
+your backup. On Android, run `termux-setup-storage` once and export
+with `-o ~/storage/downloads/muse-backup.zip` so the file lands in
+your Downloads folder where other apps can reach it.
+
+Before overwriting anything, import backs up your current files and
+verifies every hash in the manifest plus a secret scan. To see what
+would be written without changing anything:
+
+```
+python3 muse_backup.py import <zip> --dry-run
+```
+
+To check a backup's health:
+
+```
+python3 muse_backup.py verify <zip>
+```
+
+If your Muse home is not your OS home directory, point the tool at it
+with `--home <dir>` (before the command) or the `MUSE_HOME`
+environment variable.
+
+## What's inside the backup
+
+Memory (`MEMORY.md` and `memory/`), rules and persona (`USER.md`,
+`SOUL.md`, `AGENTS.md`, `IDENTITY.md`, `TOOLS.md`), people/group
+notes, goal notes, and custom skill/connector docs.
+
+## What's never inside
+
+Passwords, bot tokens, API keys, Secure Vault contents,
+connected-account tokens, chat transcripts and media files. The tool
+secret-scans everything before export and refuses to build the zip if
+it finds anything. Import likewise rejects unsafe paths, entries
+missing from the manifest, and names that cannot exist on Windows or
+that clash on case-insensitive filesystems (Windows/macOS).
 
 For a complete official export including transcripts, use Muse
 **Settings > Data Controls > Download your agent data**.
+
+## Tests
+
+```
+python -m unittest test_muse_backup -v
+```
+
+CI runs the suite on Windows, macOS and Linux (Python 3.9 and 3.13)
+and inside the Termux userland for Android.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

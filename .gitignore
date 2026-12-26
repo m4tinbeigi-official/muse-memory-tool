@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+muse-memory-export-*.zip
+*.tmp
+*.tmp-muse-backup
