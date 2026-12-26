@@ -1,0 +1,45 @@
+name: Cross-platform tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run tests
+        run: python -m unittest test_muse_backup -v
+      - name: Smoke test the launcher for this OS
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: run.bat --version
+      - name: Smoke test the launcher for this OS
+        if: runner.os != 'Windows'
+        shell: sh
+        run: sh run.sh --version
+
+  android-termux:
+    name: Android (Termux userland)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests inside Termux
+        run: |
+          docker run --rm -v "$PWD:/tool" termux/termux-docker:x86_64 bash -lc '
+            pkg install -y python >/dev/null &&
+            cd /tool &&
+            python --version &&
+            python -m unittest test_muse_backup -v &&
+            sh run.sh --version
+          '
