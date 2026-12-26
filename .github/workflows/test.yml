@@ -20,6 +20,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Run tests
         run: python -m unittest test_muse_backup -v
+      - name: Run backup.html core tests
+        run: node test_backup_html.js
       - name: Smoke test the launcher for this OS
         if: runner.os == 'Windows'
         shell: cmd
