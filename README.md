@@ -1,3 +1,5 @@
+![Muse Memory Backup — back up without Muse on Android, Windows, macOS and Linux](assets/banner.webp)
+
 # Muse Memory Backup Tool
 
 Back up and restore your Muse agent's memory and rules — **with or
