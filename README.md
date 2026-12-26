@@ -103,7 +103,7 @@ python -m unittest test_muse_backup -v
 node test_backup_html.js
 ```
 
-CI runs the suite on Windows, macOS and Linux (Python 3.9 and 3.13)
+CI runs the suite on Windows, macOS and Linux (Python 3.10 and 3.13)
 and inside the Termux userland for Android.
 
 ## License
