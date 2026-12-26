@@ -177,6 +177,40 @@ class RoundtripTests(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertIn("memory/people/caf\u00e9-\u65e5\u672c.md", payload["would_write"])
 
+    def test_export_from_github_style_zipball(self):
+        """Standalone: repackage a downloaded zip, no Muse involved."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "repo-main.zip"
+            with zipfile.ZipFile(src, "w") as z:
+                z.writestr("owner-repo-abc123/MEMORY.md", "mem\n")
+                z.writestr("owner-repo-abc123/memory/people/a.md", "p\n")
+                z.writestr("owner-repo-abc123/README.md", "repo readme\n")
+                z.writestr("owner-repo-abc123/chat-transcript.json", "{}\n")
+                z.writestr("owner-repo-abc123/.github/workflows/x.yml", "x\n")
+            out = root / "backup.zip"
+            code, payload, err = run_tool(
+                "export", "--from-zip", str(src), "-o", str(out))
+            self.assertEqual(code, 0, (payload, err))
+            with zipfile.ZipFile(out) as z:
+                names = z.namelist()
+            self.assertIn("MEMORY.md", names)
+            self.assertIn("memory/people/a.md", names)
+            self.assertNotIn("chat-transcript.json", names)
+            code, payload, err = run_tool("verify", str(out))
+            self.assertEqual(code, 0, (payload, err))
+
+    def test_export_from_zip_without_memory_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "empty.zip"
+            with zipfile.ZipFile(src, "w") as z:
+                z.writestr("hello.txt", "hi\n")
+            code, payload, _ = run_tool(
+                "export", "--from-zip", str(src), "-o", str(root / "b.zip"))
+            self.assertEqual(code, 1)
+            self.assertFalse(payload["ok"])
+
     def test_missing_zip_is_clean_error(self):
         code, payload, _ = run_tool("verify", "no-such-file.zip")
         self.assertEqual(code, 1)

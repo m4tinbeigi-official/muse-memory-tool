@@ -10,8 +10,20 @@ Use the launcher that exists on your system:
 
 Commands:
     export [-o <zip>]        -> muse-memory-export-<date>.zip
+    export --from-zip <zip>  -> repackage a downloaded zip (official
+                                Muse export, GitHub zipball, old
+                                backup) into a clean backup, offline
+    github <owner/repo>      -> download a backup repo from GitHub and
+                                repackage it; no Muse needed. Private
+                                repos: set GITHUB_TOKEN in the
+                                environment (never pass it as an
+                                argument). --branch defaults to main.
     import <zip> [--dry-run] -> restore into this Muse
     verify <zip>             -> check hashes, paths and secret scan
+
+No Muse needed at all: backup.html (single offline web page, works
+in any browser including Android) and muse_backup_gui.py (desktop
+window for Windows/macOS/Linux) do the same jobs with buttons.
 
 Options:
     --home <dir>   Muse home directory (default: $MUSE_HOME or your
@@ -38,16 +50,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import sys
+import urllib.error
+import urllib.request
 import zipfile
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 ROOT_FILES = ["MEMORY.md", "USER.md", "IDENTITY.md", "SOUL.md",
               "AGENTS.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"]
@@ -189,22 +204,12 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload, ensure_ascii=False))
 
 
-def cmd_export(args) -> int:
-    home = resolve_home(args.home)
+def write_package(entries, out: Path, source: str) -> int:
+    """Validate entries, add README/manifest, write the backup zip."""
     today = date.today().isoformat()
-    out = Path(args.output or f"muse-memory-export-{today}.zip").expanduser()
-    entries = []  # (arcname, bytes)
-    unreadable = []
-    for p in collect(home):
-        # as_posix(): on Windows str() would store backslashes in the
-        # zip, which no other OS could import back into folders.
-        arcname = p.relative_to(home).as_posix()
-        try:
-            entries.append((arcname, p.read_bytes()))
-        except OSError as exc:
-            unreadable.append({"file": arcname, "error": str(exc)})
-    if unreadable:
-        emit({"ok": False, "unreadable_files": unreadable})
+    entries = [(n, d) for n, d in entries if n not in SKIP_NAMES]
+    if not entries:
+        emit({"ok": False, "error": "no memory files found to back up"})
         return 1
     bad_names = [n for n, _ in entries if normalize_arcname(n) != n]
     if bad_names:
@@ -229,12 +234,14 @@ def cmd_export(args) -> int:
         f"# Muse memory export — {today}\n\n"
         "Memory, rules, people/group notes, goal notes and custom\n"
         "skill/connector docs exported by muse_backup.py.\n"
+        f"Source: {source}\n"
         "No passwords, tokens, API keys or chat transcripts inside.\n\n"
-        "Restore on any OS (Windows / macOS / Linux / Android-Termux):\n"
-        "give this zip and muse_backup.py to a Muse agent and ask it to run\n"
+        "Restore on any OS (Windows / macOS / Linux / Android-Termux),\n"
+        "with or without Muse:\n"
         "    py muse_backup.py import <this-zip>        (Windows)\n"
         "    python3 muse_backup.py import <this-zip>   (macOS / Linux)\n"
-        "    python muse_backup.py import <this-zip>    (Android / Termux)\n")
+        "    python muse_backup.py import <this-zip>    (Android / Termux)\n"
+        "or open backup.html in any browser and choose this zip.\n")
     entries.append(("README.md", readme.encode("utf-8")))
     manifest = [f"# Manifest — {today}", ""]
     for name, data in sorted(entries):
@@ -242,6 +249,7 @@ def cmd_export(args) -> int:
     entries.append(("MANIFEST.sha256", ("\n".join(manifest) + "\n").encode("utf-8")))
     entries.append(("EXPORT.json", json.dumps(
         {"tool": "muse_backup.py", "version": __version__, "date": today,
+         "source": source,
          "platform": sys.platform, "python": sys.version.split()[0],
          "files": len(entries) + 1}, indent=2).encode("utf-8")))
     try:
@@ -261,9 +269,122 @@ def cmd_export(args) -> int:
               "hint": "on Android/Termux run termux-setup-storage and "
                       "export to ~/storage/downloads/, or pass -o <path>"})
         return 1
-    emit({"ok": True, "output": str(out),
+    emit({"ok": True, "output": str(out), "source": source,
           "files": len(entries), "bytes": out.stat().st_size})
     return 0
+
+
+def entries_from_zip_bytes(data: bytes) -> list[tuple[str, bytes]]:
+    """Pull the memory files out of any zip: an official Muse export,
+    a GitHub zipball (everything under one top folder), or an older
+    backup. Only allowed memory paths are kept."""
+    raw: dict[str, bytes] = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                continue
+            name = normalize_arcname(info.filename)
+            if name is not None and name not in raw:
+                raw[name] = z.read(info.filename)
+    roots = [n[: -len("MEMORY.md")] for n in raw
+             if n == "MEMORY.md" or n.endswith("/MEMORY.md")]
+    root = min(roots, key=len) if roots else ""
+    entries = []
+    for name, blob in sorted(raw.items()):
+        if root and not name.startswith(root):
+            continue
+        rel = name[len(root):]
+        if rel in SKIP_NAMES:
+            continue
+        if rel.startswith(ALLOWED_PREFIXES):
+            entries.append((rel, blob))
+    return entries
+
+
+def default_output(args) -> Path:
+    today = date.today().isoformat()
+    return Path(args.output or f"muse-memory-export-{today}.zip").expanduser()
+
+
+def cmd_export(args) -> int:
+    out = default_output(args)
+    if args.from_zip:
+        path = Path(args.from_zip).expanduser()
+        try:
+            entries = entries_from_zip_bytes(path.read_bytes())
+        except FileNotFoundError:
+            emit({"ok": False, "error": f"zip not found: {path}"})
+            return 1
+        except (zipfile.BadZipFile, OSError) as exc:
+            emit({"ok": False, "error": f"cannot read zip {path}: {exc}"})
+            return 1
+        return write_package(entries, out, source=f"zip:{path.name}")
+    home = resolve_home(args.home)
+    entries = []  # (arcname, bytes)
+    unreadable = []
+    for p in collect(home):
+        # as_posix(): on Windows str() would store backslashes in the
+        # zip, which no other OS could import back into folders.
+        arcname = p.relative_to(home).as_posix()
+        try:
+            entries.append((arcname, p.read_bytes()))
+        except OSError as exc:
+            unreadable.append({"file": arcname, "error": str(exc)})
+    if unreadable:
+        emit({"ok": False, "unreadable_files": unreadable})
+        return 1
+    return write_package(entries, out, source="local-folder")
+
+
+class _StripAuthRedirect(urllib.request.HTTPRedirectHandler):
+    """GitHub zipball redirects to a signed URL on another host;
+    never forward the token there."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.remove_header("Authorization")
+        return new
+
+
+def fetch_github_zip(repo: str, branch: str) -> bytes:
+    url = f"https://api.github.com/repos/{repo}/zipball/{branch}"
+    headers = {"Accept": "application/vnd.github+json",
+               "User-Agent": f"muse-memory-tool/{__version__}"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    opener = urllib.request.build_opener(_StripAuthRedirect)
+    with opener.open(urllib.request.Request(url, headers=headers),
+                     timeout=120) as resp:
+        return resp.read()
+
+
+def cmd_github(args) -> int:
+    repo = args.repo.strip().removeprefix("https://github.com/").strip("/")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        emit({"ok": False, "error": "repo must look like owner/name"})
+        return 1
+    try:
+        data = fetch_github_zip(repo, args.branch)
+    except urllib.error.HTTPError as exc:
+        hint = ("private repo? set GITHUB_TOKEN in the environment"
+                if exc.code in (401, 403, 404) else "")
+        emit({"ok": False, "error": f"GitHub returned {exc.code}", "hint": hint})
+        return 1
+    except (urllib.error.URLError, OSError) as exc:
+        emit({"ok": False, "error": f"cannot reach GitHub: {exc}"})
+        return 1
+    try:
+        entries = entries_from_zip_bytes(data)
+    except zipfile.BadZipFile:
+        emit({"ok": False, "error": "GitHub did not return a zip"})
+        return 1
+    return write_package(entries, default_output(args),
+                         source=f"github:{repo}@{args.branch}")
 
 
 def read_zip(path: Path) -> tuple[dict[str, bytes], list[str]]:
@@ -429,7 +550,17 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p_export = sub.add_parser("export", help="export memory to a zip")
     p_export.add_argument("-o", "--output", help="output zip path")
+    p_export.add_argument("--from-zip",
+                          help="repackage a downloaded zip (official "
+                               "export / GitHub zipball / old backup) "
+                               "instead of a local folder")
     p_export.set_defaults(func=cmd_export)
+    p_github = sub.add_parser(
+        "github", help="back up from a GitHub repo, no Muse needed")
+    p_github.add_argument("repo", help="owner/name of the backup repo")
+    p_github.add_argument("--branch", default="main")
+    p_github.add_argument("-o", "--output", help="output zip path")
+    p_github.set_defaults(func=cmd_github)
     p_import = sub.add_parser("import", help="import a memory zip")
     p_import.add_argument("zip")
     p_import.add_argument("--dry-run", action="store_true")

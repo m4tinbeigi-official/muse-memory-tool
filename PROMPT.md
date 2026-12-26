@@ -1,5 +1,20 @@
 # Ready-to-paste prompts for other people's Muse
 
+## One-time setup: back up forever without opening Muse
+
+Send this to your Muse once:
+
+"Set up an automatic nightly backup of your memory and rules to a
+private GitHub repo named muse-memory-backup under my account:
+MEMORY.md, USER.md, IDENTITY.md, SOUL.md, AGENTS.md, TOOLS.md,
+memory/, goal notes and custom skill/connector docs. Secret-scan
+everything and never push passwords, tokens, API keys or chat
+transcripts. Verify the repo is private, run the first backup now,
+and schedule it nightly. After that I will download backups myself
+with backup.html from
+https://github.com/m4tinbeigi-official/muse-memory-tool
+without opening Muse."
+
 ## Export
 
 Give `muse_backup.py` to your Muse and send this:

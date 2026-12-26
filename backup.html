@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muse Memory Backup</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         margin: 0; padding: 20px; line-height: 1.5; }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin-bottom: 4px; }
+  section { border: 1px solid #8886; border-radius: 12px;
+            padding: 16px; margin: 16px 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 8px; }
+  p { margin: 6px 0; }
+  .hint { opacity: .75; font-size: .9rem; }
+  label { display: block; margin: 10px 0 4px; font-size: .9rem; }
+  input[type="text"], input[type="password"] {
+    width: 100%; box-sizing: border-box; padding: 10px;
+    border: 1px solid #8888; border-radius: 8px; font-size: 1rem; }
+  button { display: block; width: 100%; padding: 12px; margin-top: 12px;
+           font-size: 1rem; border: 0; border-radius: 8px;
+           background: #2563eb; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #log { white-space: pre-wrap; word-break: break-word;
+         border: 1px solid #8886; border-radius: 12px; padding: 16px;
+         min-height: 3em; font-size: .95rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Muse Memory Backup</h1>
+  <p>Back up and restore Muse memory right here — <strong>no Muse,
+  no install, no account</strong>. Works on Android, Windows, macOS and
+  Linux. Everything runs in your browser; nothing is uploaded anywhere
+  (except the optional GitHub download below, which talks only to
+  api.github.com).</p>
+
+  <section>
+    <h2>1. Back up from GitHub</h2>
+    <p class="hint">If your Muse syncs its memory to a GitHub repo,
+    download a fresh backup from there any time, without opening Muse.</p>
+    <label for="repo">Repository (owner/name)</label>
+    <input type="text" id="repo" placeholder="your-name/muse-memory-backup"
+           autocomplete="off">
+    <label for="branch">Branch</label>
+    <input type="text" id="branch" value="main" autocomplete="off">
+    <label for="token">GitHub token (only for private repos)</label>
+    <input type="password" id="token" autocomplete="off"
+           placeholder="Leave empty for public repos">
+    <p class="hint">The token stays in this page's memory, is sent only
+    to api.github.com, and is never saved. Use a fine-grained token
+    with read-only Contents access to that one repo.</p>
+    <button id="btn-github">Download and back up</button>
+  </section>
+
+  <section>
+    <h2>2. Back up a folder or files</h2>
+    <p class="hint">Pick a local copy of the memory folder (for example
+    an extracted Muse export). Only memory files are included, and the
+    backup is refused if the secret scan finds a password or token.</p>
+    <button id="btn-folder">Choose folder and back up</button>
+    <input type="file" id="folder-input" webkitdirectory multiple hidden>
+    <button id="btn-files">Choose files and back up</button>
+    <input type="file" id="files-input" multiple hidden>
+  </section>
+
+  <section>
+    <h2>3. Back up from a zip</h2>
+    <p class="hint">Repackage a downloaded zip — official Muse export,
+    GitHub zipball, or an older backup — into a clean backup.</p>
+    <button id="btn-zip">Choose zip and back up</button>
+    <input type="file" id="zip-input" accept=".zip" hidden>
+  </section>
+
+  <section>
+    <h2>4. Verify or restore a backup</h2>
+    <p class="hint">Verify checks every hash and the secret scan.
+    Restore writes the memory files into a folder you choose (Chrome /
+    Edge on desktop), or downloads them as a clean zip elsewhere.
+    Existing files that would be overwritten are first downloaded as a
+    pre-restore backup.</p>
+    <button id="btn-verify">Verify a backup zip</button>
+    <input type="file" id="verify-input" accept=".zip" hidden>
+    <button id="btn-restore">Restore a backup zip</button>
+    <input type="file" id="restore-input" accept=".zip" hidden>
+  </section>
+
+  <div id="log" aria-live="polite">Ready.</div>
+  <p class="hint">Made by Rick Sanchez (@m4tinbeigi) ·
+  <a href="https://github.com/m4tinbeigi-official/muse-memory-tool">source</a>
+  · MIT license</p>
+</main>
+
+<script>
+"use strict";
+const Core = (() => {
+  const ROOT_FILES = ["MEMORY.md", "USER.md", "IDENTITY.md", "SOUL.md",
+    "AGENTS.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"];
+  const ALLOWED_PREFIXES = ROOT_FILES.concat([
+    "memory/", "dreams/alignment/", "workspace/custom-skills/",
+    "workspace/custom-connectors/", "workspace/goals/", "config/"]);
+  const SKIP_NAMES = new Set(["README.md", "MANIFEST.sha256", "EXPORT.json"]);
+  const RESERVED = new Set(["CON", "PRN", "AUX", "NUL",
+    ...Array.from({length: 9}, (_, i) => "COM" + (i + 1)),
+    ...Array.from({length: 9}, (_, i) => "LPT" + (i + 1))]);
+  const SECRET_PATTERNS = {
+    telegram_bot_token: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}\b/g,
+    openai_style_key: /\bsk-[A-Za-z0-9_-]{20,}\b/g,
+    github_token: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{30,}\b/g,
+    aws_access_key: /\bAKIA[A-Z0-9]{16}\b/g,
+    private_key_block: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
+    vless_link: /vless:\/\/[^\s)]+/g,
+    bearer_token: /\bbearer\s+[A-Za-z0-9._-]{25,}/gi,
+    password_assignment: /\b(password|passwd|api[_-]?key|secret|token)\s*[:=]\s*[^\s`'"]{8,}/gi,
+  };
+
+  function normalizeArcname(name) {
+    if (!name || name.includes("\0")) return null;
+    name = name.replace(/\\/g, "/");
+    if (name.startsWith("/") || /^[A-Za-z]:/.test(name)) return null;
+    const parts = [];
+    for (const part of name.split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") return null;
+      if (part !== part.replace(/[. ]+$/, "")) return null;
+      if (/[<>:"|?*\x00-\x1f]/.test(part)) return null;
+      if (RESERVED.has(part.split(".")[0].toUpperCase())) return null;
+      parts.push(part);
+    }
+    return parts.length ? parts.join("/") : null;
+  }
+
+  function secretScan(entries) {
+    const hits = [];
+    const decoder = new TextDecoder("utf-8", {fatal: false});
+    for (const [name, data] of entries) {
+      const text = decoder.decode(data);
+      for (const [pattern, rx] of Object.entries(SECRET_PATTERNS)) {
+        const found = text.match(rx);
+        if (found) hits.push({file: name, pattern, count: found.length});
+      }
+    }
+    return hits;
+  }
+
+  const CRC_TABLE = (() => {
+    const table = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c;
+    }
+    return table;
+  })();
+
+  function crc32(data) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < data.length; i++) {
+      crc = CRC_TABLE[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function zipWrite(entries) {
+    // entries: [[name, Uint8Array], ...]; stored (no compression),
+    // UTF-8 names, forward slashes: readable on every OS.
+    const encoder = new TextEncoder();
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+    const now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) |
+      Math.floor(now.getSeconds() / 2);
+    const dosDate = ((Math.max(0, now.getFullYear() - 1980)) << 9) |
+      ((now.getMonth() + 1) << 5) | now.getDate();
+    for (const [name, data] of entries) {
+      const nameBytes = encoder.encode(name);
+      const crc = crc32(data);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true); // UTF-8 file names
+      local.setUint16(8, 0, true);      // stored
+      local.setUint16(10, dosTime, true);
+      local.setUint16(12, dosDate, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true);
+      local.setUint32(22, data.length, true);
+      local.setUint16(26, nameBytes.length, true);
+      chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+
+      const cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true);
+      cen.setUint16(4, (3 << 8) | 20, true); // made by Unix
+      cen.setUint16(6, 20, true);
+      cen.setUint16(8, 0x0800, true);
+      cen.setUint16(10, 0, true);
+      cen.setUint16(12, dosTime, true);
+      cen.setUint16(14, dosDate, true);
+      cen.setUint32(16, crc, true);
+      cen.setUint32(20, data.length, true);
+      cen.setUint32(24, data.length, true);
+      cen.setUint16(28, nameBytes.length, true);
+      cen.setUint32(38, (0o644 << 16) >>> 0, true);
+      cen.setUint32(42, offset, true);
+      central.push(new Uint8Array(cen.buffer), nameBytes);
+      offset += 30 + nameBytes.length + data.length;
+    }
+    const centralSize = central.reduce((sum, c) => sum + c.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true);
+    end.setUint16(10, entries.length, true);
+    end.setUint32(12, centralSize, true);
+    end.setUint32(16, offset, true);
+    const all = chunks.concat(central, [new Uint8Array(end.buffer)]);
+    const out = new Uint8Array(all.reduce((sum, c) => sum + c.length, 0));
+    let pos = 0;
+    for (const chunk of all) { out.set(chunk, pos); pos += chunk.length; }
+    return out;
+  }
+
+  async function inflateRaw(data) {
+    const stream = new DecompressionStream("deflate-raw");
+    const buf = await new Response(
+      new Blob([data]).stream().pipeThrough(stream)).arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
+  async function zipRead(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error("not a zip file");
+    const count = view.getUint16(eocd + 10, true);
+    let pos = view.getUint32(eocd + 16, true);
+    const decoder = new TextDecoder("utf-8");
+    const files = new Map();
+    const problems = [];
+    for (let n = 0; n < count; n++) {
+      if (view.getUint32(pos, true) !== 0x02014b50) {
+        throw new Error("corrupt zip directory");
+      }
+      const method = view.getUint16(pos + 10, true);
+      const compSize = view.getUint32(pos + 20, true);
+      const nameLen = view.getUint16(pos + 28, true);
+      const extraLen = view.getUint16(pos + 30, true);
+      const commentLen = view.getUint16(pos + 32, true);
+      const external = view.getUint32(pos + 38, true);
+      const localOffset = view.getUint32(pos + 42, true);
+      const rawName = decoder.decode(
+        bytes.subarray(pos + 46, pos + 46 + nameLen));
+      pos += 46 + nameLen + extraLen + commentLen;
+      if (rawName.endsWith("/")) continue;
+      if (((external >>> 16) & 0o170000) === 0o120000) {
+        problems.push("symlink entry not allowed: " + rawName);
+        continue;
+      }
+      const name = normalizeArcname(rawName);
+      if (name === null) { problems.push("unsafe path: " + rawName); continue; }
+      if (files.has(name)) { problems.push("duplicate entry: " + name); continue; }
+      const localNameLen = view.getUint16(localOffset + 26, true);
+      const localExtraLen = view.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+      const comp = bytes.subarray(dataStart, dataStart + compSize);
+      if (method === 0) files.set(name, new Uint8Array(comp));
+      else if (method === 8) files.set(name, await inflateRaw(comp));
+      else problems.push("unsupported compression in: " + name);
+    }
+    return {files, problems};
+  }
+
+  async function sha256Hex(data) {
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest),
+      b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function filterMemoryEntries(raw) {
+    // raw: Map of normalised name -> Uint8Array, possibly nested under
+    // one top folder (GitHub zipball / official export).
+    let root = "";
+    const roots = [...raw.keys()]
+      .filter(n => n === "MEMORY.md" || n.endsWith("/MEMORY.md"))
+      .map(n => n.slice(0, n.length - "MEMORY.md".length));
+    if (roots.length) root = roots.sort((a, b) => a.length - b.length)[0];
+    const entries = [];
+    for (const [name, data] of [...raw.entries()].sort()) {
+      if (root && !name.startsWith(root)) continue;
+      const rel = name.slice(root.length);
+      if (SKIP_NAMES.has(rel)) continue;
+      if (ALLOWED_PREFIXES.some(p => rel.startsWith(p))) {
+        entries.push([rel, data]);
+      }
+    }
+    return entries;
+  }
+
+  async function packageEntries(entries, source) {
+    entries = entries.filter(([name]) => !SKIP_NAMES.has(name));
+    if (!entries.length) throw new Error("no memory files found to back up");
+    const bad = entries.map(([n]) => n)
+      .filter(n => normalizeArcname(n) !== n);
+    if (bad.length) {
+      throw new Error("file names that cannot exist on Windows: " +
+        bad.join(", "));
+    }
+    const seen = new Map();
+    for (const [name] of entries) {
+      const key = name.toLowerCase();
+      if (seen.has(key) && seen.get(key) !== name) {
+        throw new Error("names clash on Windows/macOS: " +
+          seen.get(key) + " vs " + name);
+      }
+      seen.set(key, name);
+    }
+    const hits = secretScan(entries);
+    if (hits.length) {
+      throw new Error("secret scan refused the backup: " + hits.map(
+        h => h.pattern + " in " + h.file).join("; "));
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const encoder = new TextEncoder();
+    const readme = "# Muse memory export — " + today + "\n\n" +
+      "Memory, rules, people/group notes, goal notes and custom\n" +
+      "skill/connector docs exported by muse-memory-tool (backup.html).\n" +
+      "Source: " + source + "\n" +
+      "No passwords, tokens, API keys or chat transcripts inside.\n\n" +
+      "Restore on any OS, with or without Muse: open backup.html in\n" +
+      "any browser and choose this zip, or run\n" +
+      "    muse_backup.py import <this-zip>\n";
+    const all = entries.concat([["README.md", encoder.encode(readme)]]);
+    all.sort((a, b) => a[0] < b[0] ? -1 : 1);
+    const manifest = ["# Manifest — " + today, ""];
+    for (const [name, data] of all) {
+      manifest.push(await sha256Hex(data) + "  " + data.length + "  " + name);
+    }
+    all.push(["MANIFEST.sha256",
+      encoder.encode(manifest.join("\n") + "\n")]);
+    all.push(["EXPORT.json", encoder.encode(JSON.stringify({
+      tool: "backup.html", version: "2.1.0", date: today, source,
+      platform: "browser", files: all.length + 1,
+    }, null, 2))]);
+    all.sort((a, b) => a[0] < b[0] ? -1 : 1);
+    return zipWrite(all);
+  }
+
+  async function verifyPackage(files) {
+    const problems = [];
+    const decoder = new TextDecoder("utf-8", {fatal: false});
+    const manifest = files.has("MANIFEST.sha256")
+      ? decoder.decode(files.get("MANIFEST.sha256")) : "";
+    const listed = new Map();
+    for (const line of manifest.split("\n")) {
+      const m = line.match(/^([0-9a-f]{64})\s+(\d+)\s+(.+)$/);
+      if (m) {
+        const name = normalizeArcname(m[3].trim());
+        if (name) listed.set(name, [m[1], parseInt(m[2], 10)]);
+      }
+    }
+    for (const [name, [sha, size]] of listed) {
+      const data = files.get(name);
+      if (!data) problems.push("missing: " + name);
+      else if (data.length !== size || await sha256Hex(data) !== sha) {
+        problems.push("hash mismatch: " + name);
+      }
+    }
+    for (const name of files.keys()) {
+      if (SKIP_NAMES.has(name)) continue;
+      if (!listed.has(name)) problems.push("not in manifest: " + name);
+      if (!ALLOWED_PREFIXES.some(p => name.startsWith(p))) {
+        problems.push("path not allowed: " + name);
+      }
+    }
+    const entries = [...files.entries()]
+      .filter(([name]) => !SKIP_NAMES.has(name));
+    for (const hit of secretScan(entries)) {
+      problems.push("secret pattern " + hit.pattern + " in " + hit.file);
+    }
+    return problems;
+  }
+
+  return {normalizeArcname, secretScan, crc32, zipWrite, zipRead,
+          filterMemoryEntries, packageEntries, verifyPackage, SKIP_NAMES};
+})();
+
+if (typeof module !== "undefined") module.exports = Core; // for tests
+
+if (typeof document !== "undefined") {
+  const logEl = document.getElementById("log");
+  const log = msg => { logEl.textContent = msg; };
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  function download(bytes, filename) {
+    const url = URL.createObjectURL(
+      new Blob([bytes], {type: "application/zip"}));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  async function backupFromRaw(raw, source) {
+    const entries = Core.filterMemoryEntries(raw);
+    const zip = await Core.packageEntries(entries, source);
+    download(zip, "muse-memory-backup-" + today() + ".zip");
+    log("Backup downloaded: " + (entries.length + 3) +
+        " files, secret scan clean. Source: " + source);
+  }
+
+  async function readFiles(fileList, stripFirstSegment) {
+    const raw = new Map();
+    for (const file of fileList) {
+      let path = file.webkitRelativePath || file.name;
+      if (stripFirstSegment && path.includes("/")) {
+        path = path.slice(path.indexOf("/") + 1);
+      }
+      const name = Core.normalizeArcname(path);
+      if (name) raw.set(name, new Uint8Array(await file.arrayBuffer()));
+    }
+    return raw;
+  }
+
+  function wire(buttonId, inputId, handler) {
+    const input = document.getElementById(inputId);
+    document.getElementById(buttonId).addEventListener(
+      "click", () => input.click());
+    input.addEventListener("change", async () => {
+      if (!input.files.length) return;
+      try { await handler(input.files); }
+      catch (err) { log("Failed: " + err.message); }
+      input.value = "";
+    });
+  }
+
+  wire("btn-folder", "folder-input", async files => {
+    log("Reading folder...");
+    await backupFromRaw(await readFiles(files, true), "local-folder");
+  });
+  wire("btn-files", "files-input", async files => {
+    log("Reading files...");
+    await backupFromRaw(await readFiles(files, false), "local-files");
+  });
+  wire("btn-zip", "zip-input", async files => {
+    log("Reading zip...");
+    const {files: raw, problems} =
+      await Core.zipRead(await files[0].arrayBuffer());
+    if (problems.length) throw new Error(problems.join("; "));
+    await backupFromRaw(raw, "zip:" + files[0].name);
+  });
+  wire("btn-verify", "verify-input", async files => {
+    const {files: raw, problems} =
+      await Core.zipRead(await files[0].arrayBuffer());
+    const all = problems.concat(await Core.verifyPackage(raw));
+    log(all.length
+      ? "Backup has problems:\n" + all.join("\n")
+      : "Backup is healthy: " + raw.size +
+        " files, hashes and secret scan clean.");
+  });
+  wire("btn-restore", "restore-input", async files => {
+    const {files: raw, problems} =
+      await Core.zipRead(await files[0].arrayBuffer());
+    const all = problems.concat(await Core.verifyPackage(raw));
+    if (all.length) throw new Error("refusing to restore:\n" + all.join("\n"));
+    const entries = [...raw.entries()]
+      .filter(([name]) => !Core.SKIP_NAMES.has(name));
+    if (window.showDirectoryPicker) {
+      const dir = await window.showDirectoryPicker();
+      const overwritten = [];
+      for (const [name] of entries) {
+        try {
+          let handle = dir;
+          const parts = name.split("/");
+          for (const part of parts.slice(0, -1)) {
+            handle = await handle.getDirectoryHandle(part);
+          }
+          const fileHandle = await handle.getFileHandle(parts.at(-1));
+          overwritten.push([name,
+            new Uint8Array(await (await fileHandle.getFile()).arrayBuffer())]);
+        } catch (err) { /* file does not exist yet */ }
+      }
+      if (overwritten.length) {
+        download(Core.zipWrite(overwritten),
+                 "pre-restore-backup-" + today() + ".zip");
+      }
+      for (const [name, data] of entries) {
+        let handle = dir;
+        const parts = name.split("/");
+        for (const part of parts.slice(0, -1)) {
+          handle = await handle.getDirectoryHandle(part, {create: true});
+        }
+        const fileHandle = await handle.getFileHandle(
+          parts.at(-1), {create: true});
+        const writable = await fileHandle.createWritable();
+        await writable.write(data);
+        await writable.close();
+      }
+      log("Restored " + entries.length + " files into the chosen folder." +
+          (overwritten.length
+            ? " Overwritten files were downloaded as a pre-restore backup."
+            : ""));
+    } else {
+      download(Core.zipWrite(entries),
+               "muse-memory-restored-" + today() + ".zip");
+      log("This browser cannot write folders, so the verified memory " +
+          "files were downloaded as a clean zip (" + entries.length +
+          " files). Extract it where you need it.");
+    }
+  });
+
+  document.getElementById("btn-github").addEventListener("click", async () => {
+    const repo = document.getElementById("repo").value.trim()
+      .replace(/^https:\/\/github\.com\//, "").replace(/\/$/, "");
+    const branch = document.getElementById("branch").value.trim() || "main";
+    const token = document.getElementById("token").value.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+      log("Type the repository as owner/name first.");
+      return;
+    }
+    const headers = {"Accept": "application/vnd.github+json"};
+    if (token) headers["Authorization"] = "Bearer " + token;
+    try {
+      log("Listing files in " + repo + "@" + branch + "...");
+      const treeResp = await fetch(
+        "https://api.github.com/repos/" + repo + "/git/trees/" +
+        encodeURIComponent(branch) + "?recursive=1", {headers});
+      if (!treeResp.ok) {
+        throw new Error("GitHub returned " + treeResp.status +
+          (treeResp.status === 404
+            ? " (private repo? add a token; wrong branch?)"
+            : ""));
+      }
+      const tree = await treeResp.json();
+      const wanted = tree.tree.filter(item => item.type === "blob");
+      const raw = new Map();
+      for (const item of wanted) {
+        const name = Core.normalizeArcname(item.path);
+        if (name) raw.set(name, item.sha);
+      }
+      const entries = Core.filterMemoryEntries(
+        new Map([...raw.keys()].map(name => [name, new Uint8Array()])));
+      if (!entries.length) {
+        throw new Error("no memory files found in that repo");
+      }
+      const files = new Map();
+      let done = 0;
+      for (const [name] of entries) {
+        const resp = await fetch(
+          "https://api.github.com/repos/" + repo + "/git/blobs/" +
+          raw.get(name), {headers});
+        if (!resp.ok) throw new Error("GitHub returned " + resp.status +
+                                      " for " + name);
+        const blob = await resp.json();
+        const binary = atob(blob.content.replace(/\n/g, ""));
+        const data = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          data[i] = binary.charCodeAt(i);
+        }
+        files.set(name, data);
+        log("Downloading " + (++done) + "/" + entries.length + " files...");
+      }
+      const zip = await Core.packageEntries(
+        [...files.entries()], "github:" + repo + "@" + branch);
+      download(zip, "muse-memory-backup-" + today() + ".zip");
+      log("Backup downloaded from GitHub: " + (files.size + 3) +
+          " files, secret scan clean.");
+    } catch (err) {
+      log("Failed: " + err.message);
+    }
+  });
+}
+</script>
+</body>
+</html>
